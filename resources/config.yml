@@ -1,0 +1,20 @@
+# Configuration for ItemStacker
+
+# 1. Configuration for Stack Radius
+stacking_radius: 5.0
+
+# 2. Configuration for Max Stack Size Enforcement
+# If set to 0, no global limit is applied (uses item's default max stack size).
+max_global_stack_size: 1024
+
+# 3. Custom Tag Display Format
+# Define the format for the item stack name tag.
+# Available placeholders:
+#   - {COUNT}: The total number of stacked items.
+#   - {ITEM_NAME}: The item's default name (e.g., "Stone").
+# You can use Minecraft color codes (e.g., §r, §l, §a)
+tag_format: "§r§l§7{ITEM_NAME} §r§7x§b{COUNT}"
+
+# 4. Default Name Tag Display (Optional fallback)
+# If true, the name tag will still be set even if the stack size is 1.
+display_single_stack_tag: false

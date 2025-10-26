@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace david\itemStacker;
 
+use pocketmine\entity\Entity;
 use pocketmine\entity\object\ItemEntity;
 use pocketmine\event\entity\EntitySpawnEvent;
 use pocketmine\event\Listener;
-use pocketmine\item\Item;
-use pocketmine\math\AxisAlignedBoundingBox;
+use pocketmine\math\AxisAlignedBB;
 use function count;
+use function str_replace;
 
 class EventListener implements Listener {
-	private const STACK_RADIUS = 5.0;
+	private Loader $plugin;
+
+	public function __construct(Loader $plugin) {
+		$this->plugin = $plugin;
+	}
 
 	public function onEntitySpawn(EntitySpawnEvent $event) : void {
 		$entity = $event->getEntity();
@@ -22,14 +27,17 @@ class EventListener implements Listener {
 		}
 
 		$originalItem = $entity->getItem();
-		$totalItemCount = $originalItem->getCount();
 
 		$world = $entity->getWorld();
-
 		$position = $entity->getPosition();
-		$halfRadius = self::STACK_RADIUS / 2;
 
-		$aabb = new AxisAlignedBoundingBox(
+		$stackRadius = $this->plugin->getStackRadius();
+		$maxGlobalStackSize = $this->plugin->getMaxGlobalStackSize();
+		$displaySingleStackTag = $this->plugin->displaySingleStackTag();
+
+		$halfRadius = $stackRadius / 2;
+
+		$aabb = new AxisAlignedBB(
 			$position->x - $halfRadius,
 			$position->y - $halfRadius,
 			$position->z - $halfRadius,
@@ -38,39 +46,83 @@ class EventListener implements Listener {
 			$position->z + $halfRadius
 		);
 
-		$entities = $world->getNearbyEntities($aabb);
+		/** @var array<Entity> $entities */
+		$entities = $world->getNearbyEntities($aabb, $entity);
 
 		if (count($entities) === 0) {
+			$finalCount = $originalItem->getCount();
+			if ($finalCount > 0 && $displaySingleStackTag) {
+				$this->updateNameTag($entity, $originalItem->getName(), $finalCount);
+			}
+
 			return;
 		}
 
 		$tempStack = clone $originalItem;
+		$itemsToSpawn = [];
+		$entitiesToDespawn = [];
+
+		$maxItemStack = $maxGlobalStackSize > 0 ? $maxGlobalStackSize : $originalItem->getMaxStackSize();
 
 		foreach ($entities as $nearbyEntity) {
-			if ($nearbyEntity instanceof ItemEntity && $entity !== $nearbyEntity) {
+			if ($nearbyEntity instanceof ItemEntity) {
 				$nearbyItem = $nearbyEntity->getItem();
 
 				if ($nearbyItem->equals($originalItem)) {
-					$tempStack->setCount($tempStack->getCount() + $nearbyItem->getCount());
+					$nearbyCount = $nearbyItem->getCount();
+					$entitiesToDespawn[] = $nearbyEntity;
 
-					$nearbyEntity->flagForDespawn();
+					$currentCount = $tempStack->getCount();
+
+					if ($currentCount + $nearbyCount > $maxItemStack) {
+						$canAdd = $maxItemStack - $currentCount;
+						$remainder = $nearbyCount - $canAdd;
+
+						$tempStack->setCount($maxItemStack);
+
+						$spillItem = clone $originalItem;
+						$spillItem->setCount($remainder);
+						$itemsToSpawn[] = $spillItem;
+
+						break;
+					}
+
+					$tempStack->setCount($currentCount + $nearbyCount);
 				}
 			}
 		}
 
+		foreach ($entitiesToDespawn as $nearbyEntity) {
+			$nearbyEntity->flagForDespawn();
+		}
+
+		$entity->setStackSize($tempStack->getCount());
+
+		$entity->setDespawnDelay(ItemEntity::DEFAULT_DESPAWN_DELAY);
+
 		$finalCount = $tempStack->getCount();
 
-		if ($finalCount > 1) {
-			// Only update the entity's item if stacking actually increased the count
-			if ($finalCount > $totalItemCount) {
-				$entity->setItem($tempStack);
-			}
-
-			$itemName = $tempStack->getName();
-			$tag = '§7' . $itemName . ' §7x§b' . $finalCount;
-
-			$entity->setNameTag($tag);
-			$entity->setNameTagAlwaysVisible(true);
+		if ($finalCount > 1 || $displaySingleStackTag) {
+			$this->updateNameTag($entity, $tempStack->getName(), $finalCount);
+		} else {
+			$entity->setNameTag('');
 		}
+
+		foreach ($itemsToSpawn as $spillItem) {
+			$world->dropItem($position, $spillItem);
+		}
+	}
+
+	private function updateNameTag(ItemEntity $entity, string $itemName, int $count) : void {
+		$tagFormat = $this->plugin->getTagFormat();
+
+		$tag = str_replace(
+			['{COUNT}', '{ITEM_NAME}'],
+			[(string) $count, $itemName],
+			$tagFormat
+		);
+
+		$entity->setNameTag($tag);
+		$entity->setNameTagAlwaysVisible(true);
 	}
 }
